@@ -248,8 +248,13 @@ export async function handleUpdate(update, env) {
   if (!msg) return;
   const uid = String(msg.from?.id ?? "");
   const reply = text => tg(env, "sendMessage", { chat_id: msg.chat.id, text, parse_mode: "HTML", reply_to_message_id: msg.message_id });
+  if (msg.chat?.type !== "private") return;                 // ignore groups and channels
   const allowed = (env.ALLOWED_USERS || "").split(",").map(s => s.trim()).filter(Boolean);
-  if (!allowed.includes(uid)) return reply(`Not allowed. Your user ID is ${uid}; add it to ALLOWED_USERS.`);
+  if (!allowed.includes(uid)) {
+    // during setup (no users yet) tell the sender their ID; afterwards ignore strangers silently
+    if (!allowed.length) return reply(`Your user ID is ${uid}. Put it in ALLOWED_USERS and deploy again.`);
+    return;
+  }
 
   const text = (msg.text || msg.caption || "").trim();
   if (!text) return;

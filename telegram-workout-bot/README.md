@@ -43,7 +43,14 @@ To load your history, select your old workout messages in Telegram and forward t
    npx wrangler deploy                         # prints https://workout-bot.<you>.workers.dev
    ```
 3. Open `https://workout-bot.<you>.workers.dev/setup?key=<WEBHOOK_SECRET>` in a browser. It should show `"ok":true`.
-4. Message the bot `/start`. It replies "Not allowed" with your user ID. Put that ID in `ALLOWED_USERS`
+4. Message the bot `/start`. It replies with your user ID. Put that ID in `ALLOWED_USERS`
    in `wrangler.toml`, set `TZ_NAME` to your timezone, then `npx wrangler deploy` again.
+5. Optional, in @BotFather: `/setjoingroups` → Disable, so nobody can add the bot to a group.
 
-Only users in `ALLOWED_USERS` can save or read data.
+## Privacy
+
+- Only user IDs in `ALLOWED_USERS` can save or read data. Once it's set, everyone else is ignored
+  without a reply. Group chats and channels are always ignored.
+- Your workouts are stored in your own Cloudflare D1 database. The bot token and webhook secret
+  are Cloudflare secrets, never in this repo.
+- Anyone can still find the bot by its username in Telegram search; they just get no response.
