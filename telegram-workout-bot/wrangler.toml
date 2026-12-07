@@ -1,0 +1,12 @@
+name = "workout-bot"
+main = "worker.js"
+compatibility_date = "2025-06-01"
+
+[vars]
+ALLOWED_USERS = ""           # your Telegram user ID (the bot tells you it)
+TZ_NAME = "Asia/Singapore"   # your timezone, so evening sessions land on the right day
+
+[[d1_databases]]
+binding = "DB"
+database_name = "workout-bot"
+database_id = "PASTE-ID-FROM-wrangler-d1-create"
