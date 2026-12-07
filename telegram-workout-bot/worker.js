@@ -17,7 +17,8 @@ const HELP = `Forward me your workout messages (or type one). Forwarded messages
 /week – this week, per day and per lift
 /lastweek – last week
 /weeks – volume for the last 8 weeks
-/lifts – totals and top weight per lift
+/lifts – every lift: this week, last week, all time
+/lift snatch deadlift – one lift: weekly volume, recent sessions, top weight
 /undo – delete the last message you saved
 /export – all sets as a CSV file`;
 
@@ -124,10 +125,11 @@ async function weekReport(env, uid, ws) {
   const max = Math.max(...perDay);
   const rows = days.map((d, i) => `${DOW[i]} ${bar(perDay[i], max).padEnd(13)}${perDay[i] ? fmt(perDay[i]) : "–"}`);
   const tv = totalVol(entries);
-  const change = prev ? ` (${tv >= prev ? "+" : ""}${Math.round((tv / prev - 1) * 100)}% vs previous week)` : "";
+  const change = prev ? `\nPrevious week: ${fmt(prev)} kg` : "";
+  const n = new Set(entries.map(e => e.day)).size;
   return `<b>Week of ${pretty(ws)}</b>\n<pre>${rows.join("\n")}</pre>` +
     (entries.length ? byLift(entries).map(liftLine).join("\n") + "\n" : "") +
-    `<b>Total ${fmt(tv)} kg</b> · ${totalSets(entries)} sets · ${new Set(entries.map(e => e.day)).size} sessions${change}`;
+    `<b>Total ${fmt(tv)} kg</b> · ${totalSets(entries)} sets · ${n} session${n === 1 ? "" : "s"}${change}`;
 }
 
 async function command(cmd, arg, env, uid, today) {
@@ -154,11 +156,40 @@ async function command(cmd, arg, env, uid, today) {
         starts.map((ws, i) => `${ws.slice(5)} ${bar(vols[i], max).padEnd(13)}${vols[i] ? fmt(vols[i]) : "–"}`).join("\n") + "</pre>";
     }
     case "/lifts": {
-      const lifts = byLift(await load(env, uid, "0000-01-01", "9999-12-31")).sort((a, b) => b.vol - a.vol || b.reps - a.reps);
-      if (!lifts.length) return "Nothing logged yet.";
-      return "<b>All time</b>\n" + lifts.map(x => x.bw
-        ? `<b>${esc(x.name)}</b>: ${x.reps} reps · ${x.sets} sets · ${x.days.size} sessions`
-        : `<b>${esc(x.name)}</b>: ${fmt(x.vol)} kg · ${x.sets} sets · top ${x.top} kg · ${x.days.size} sessions`).join("\n");
+      const all = await load(env, uid, "0000-01-01", "9999-12-31");
+      if (!all.length) return "Nothing logged yet.";
+      const ws = weekStart(today), lws = addDays(ws, -7);
+      const amount = (x, k) => { const y = byLift(all.filter(e => e.key === k && (x === "all" || weekStart(e.day) === x)))[0];
+        return !y ? "–" : y.bw ? `${y.reps} reps` : `${fmt(y.vol)} kg`; };
+      const lifts = byLift(all).map(x => ({ ...x, key: keyOf(x.name) })).sort((a, b) => b.vol - a.vol || b.reps - a.reps);
+      return "<b>Lifts</b> (this week · last week · all time)\n" + lifts.map(x =>
+        `<b>${esc(x.name)}</b>: ${amount(ws, x.key)} · ${amount(lws, x.key)} · ${amount("all", x.key)}` +
+        (x.bw ? "" : `, top ${x.top} kg`)).join("\n") + "\n\nDetails: /lift name";
+    }
+    case "/lift": {
+      const want = keyOf(arg);
+      if (!want) return "Usage: /lift snatch deadlift";
+      const all = await load(env, uid, "0000-01-01", "9999-12-31");
+      const names = new Map(all.map(e => [e.key, e.ex]));
+      let keys = names.has(want) ? [want] : [...names.keys()].filter(k => k.includes(want));
+      if (!keys.length) return `No lift matching "${esc(arg)}". Your lifts:\n` + [...names.values()].map(esc).join("\n");
+      if (keys.length > 1) return "Which one?\n" + keys.map(k => `/lift ${esc(names.get(k).toLowerCase())}`).join("\n");
+      const k = keys[0], mine = all.filter(e => e.key === k);
+      const x = byLift(mine)[0], unit = x.bw ? "reps" : "kg";
+      const amt = es => (x.bw ? es.reduce((a, e) => a + repsOf(e), 0) : totalVol(es));
+      const starts = Array.from({ length: 8 }, (_, i) => addDays(weekStart(today), (i - 7) * 7));
+      const wk = starts.map(ws => amt(mine.filter(e => weekStart(e.day) === ws)));
+      const wmax = Math.max(...wk);
+      const days = [...new Set(mine.map(e => e.day))].slice(-6).reverse();
+      const sess = days.map(d => {
+        const es = mine.filter(e => e.day === d);
+        const sets = es.map(e => `${e.weight == null ? "" : e.weight + "kg "}${e.sets.map(s => s.label).join("/")}`).join(", ");
+        return `<b>${pretty(d)}</b>: ${fmt(amt(es))} ${unit}\n  ${esc(sets)}`;
+      });
+      return `<b>${esc(x.name)}</b>\nWeekly ${x.bw ? "reps" : "volume (kg)"}:\n<pre>` +
+        starts.map((ws, i) => `${ws.slice(5)} ${bar(wk[i], wmax).padEnd(13)}${wk[i] ? fmt(wk[i]) : "–"}`).join("\n") + "</pre>" +
+        `Recent sessions:\n${sess.join("\n")}\n\n` +
+        `All time: ${fmt(amt(mine))} ${unit} · ${x.sets} sets · ${x.days.size} session${x.days.size === 1 ? "" : "s"}` + (x.bw ? "" : ` · top ${x.top} kg`);
     }
     case "/undo": {
       const row = await env.DB.prepare("SELECT id, day, text FROM logs WHERE user_id = ? ORDER BY id DESC LIMIT 1").bind(uid).first();
@@ -241,7 +272,7 @@ export default {
       const r = await tg(env, "setWebhook", { url: `${url.origin}/webhook`, secret_token: env.WEBHOOK_SECRET, allowed_updates: ["message"] });
       await tg(env, "setMyCommands", { commands: [
         ["today", "Today's session"], ["week", "This week"], ["lastweek", "Last week"], ["weeks", "Last 8 weeks"],
-        ["lifts", "Totals per lift"], ["day", "One day: /day 2026-12-03"], ["undo", "Delete last saved message"],
+        ["lifts", "All lifts: this week, last week, all time"], ["lift", "One lift: /lift snatch deadlift"], ["day", "One day: /day 2026-12-03"], ["undo", "Delete last saved message"],
         ["export", "Download CSV"], ["help", "How to use"]].map(([command, description]) => ({ command, description })) });
       return Response.json(r);
     }
